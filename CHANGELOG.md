@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-03
+
 ### Added
 - First implementation: OAuth2 `client_credentials` authentication with a cached access token,
   the three-call letter flow (request an upload slot, PUT the PDF, create the letter), letter
@@ -32,5 +34,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   422. The valid categories are now named.
 
 ### Changed
-- Requires PHP 8.3 or newer (was 8.2). Laravel 13 joins the CI matrix.
+- Requires PHP 8.3 or newer (was 8.2) and Laravel 12 or 13. Laravel 10 and 11 are no longer
+  supported.
 - README restructured to match the other GraystackIT API packages.

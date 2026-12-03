@@ -7,7 +7,7 @@ Upload a PDF and Pingen prints and posts it as a physical letter. Create drafts,
 ## Requirements
 
 - PHP 8.3+
-- Laravel 10, 11, 12, or 13
+- Laravel 12 or 13
 - A Pingen account with an OAuth client (`client_credentials` grant)
 
 ## Installation
