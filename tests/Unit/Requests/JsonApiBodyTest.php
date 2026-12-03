@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+use GraystackIT\Pingen\Data\Recipient;
+use GraystackIT\Pingen\Requests\Letters\ApplyAddressRequest;
 use GraystackIT\Pingen\Requests\Letters\CalculatePriceRequest;
 use GraystackIT\Pingen\Requests\Letters\CreateLetterRequest;
 use GraystackIT\Pingen\Requests\Letters\SendLetterRequest;
@@ -64,18 +66,44 @@ it('keeps a false auto_send, which is not the same as absent', function (): void
         ->and($body['data']['attributes']['auto_send'])->toBeFalse();
 });
 
-it('sends meta data when there is some', function (): void {
-    $body = decodedBody(new CreateLetterRequest(
+it('never sends meta data', function (): void {
+    // Pingen's meta_data is a fixed recipient/sender schema, not free storage:
+    // anything else is refused with a 400 and the letter is not created.
+    $create = decodedBody(new CreateLetterRequest(
         organisationId: 'org-1',
         fileUrl: 'https://storage.example.test/u',
         fileUrlSignature: 'sig',
         fileOriginalName: 'invoice.pdf',
         addressPosition: 'left',
-        metaData: ['invoice_id' => 42],
     ));
+    $send = decodedBody(new SendLetterRequest('org-1', 'letter-7', 'cheap', 'simplex', 'grayscale'));
 
-    expect($body['data']['attributes']['meta_data'])->toBe(['invoice_id' => 42]);
+    expect($create['data']['attributes'])->not->toHaveKey('meta_data')
+        ->and($send['data']['attributes'])->not->toHaveKey('meta_data');
 });
+
+it('sends a recipient address to the endpoint it names', function (string $action): void {
+    $request = new ApplyAddressRequest(
+        organisationId: 'org-1',
+        letterId: 'letter-7',
+        recipient: new Recipient("Test Recipient\nExample Street 1\n1010 Example City", 'at'),
+        action: $action,
+    );
+
+    expect($request->resolveEndpoint())->toBe('/organisations/org-1/deliveries/letters/letter-7/'.$action)
+        ->and(decodedBody($request)['data'])->toBe([
+            'id' => 'letter-7',
+            'type' => 'letters',
+            'attributes' => [
+                'address' => "Test Recipient\nExample Street 1\n1010 Example City",
+                'country' => 'AT',
+            ],
+        ]);
+})->with([
+    ApplyAddressRequest::PLACE_ADDRESS,
+    ApplyAddressRequest::RESOLVE_COVER_PAGE,
+    ApplyAddressRequest::CREATE_COVER_PAGE,
+]);
 
 it('uses the right resource type per endpoint', function (): void {
     $price = decodedBody(new CalculatePriceRequest('org-1', 'AT', 'cheap', 'simplex', 'grayscale'));

@@ -59,11 +59,35 @@ it('keeps the whole resource for anything not modelled', function (): void {
 });
 
 it('knows which statuses are drafts and which are final', function (): void {
-    expect(LetterStatus::Draft->isDraft())->toBeTrue()
+    expect(LetterStatus::Valid->isDraft())->toBeTrue()
+        ->and(LetterStatus::ActionRequired->isDraft())->toBeTrue()
         ->and(LetterStatus::Sent->isDraft())->toBeFalse()
         ->and(LetterStatus::Sent->isFinal())->toBeTrue()
-        ->and(LetterStatus::Cancelled->isFinal())->toBeTrue()
-        ->and(LetterStatus::Processing->isFinal())->toBeFalse();
+        ->and(LetterStatus::Delivered->isFinal())->toBeTrue()
+        ->and(LetterStatus::CancelledExpired->isFinal())->toBeTrue()
+        ->and(LetterStatus::Processing->isFinal())->toBeFalse()
+        ->and(LetterStatus::Submitted->isFinal())->toBeFalse();
+});
+
+it('maps every status Pingen lists', function (string $raw): void {
+    // The list Pingen's API specification gives (the letter statistics
+    // endpoint enumerates it). None of them may fall through to Unknown.
+    expect(LetterStatus::tryFrom($raw))->not->toBeNull()
+        ->and(LetterStatus::from($raw))->not->toBe(LetterStatus::Unknown);
+})->with([
+    'accepted', 'action_required', 'awaiting_credits', 'cancelled', 'cancelled_expired', 'cancelling',
+    'delivered', 'expired', 'fixing', 'inspection', 'invalid', 'printing', 'processing', 'rejected',
+    'sent', 'submitted', 'transferring', 'undeliverable', 'unprintable', 'valid', 'validating',
+]);
+
+it('knows which statuses are still being worked on', function (): void {
+    // Confirmed on staging: a letter Pingen is putting an address on reads
+    // `fixing` until the second inspection finishes.
+    expect(LetterStatus::Fixing->isPending())->toBeTrue()
+        ->and(LetterStatus::Validating->isPending())->toBeTrue()
+        ->and(LetterStatus::Valid->isPending())->toBeFalse()
+        ->and(LetterStatus::AwaitingCredits->needsAttention())->toBeTrue()
+        ->and(LetterStatus::Unprintable->isFailed())->toBeTrue();
 });
 
 it('recognises the statuses observed on a live account', function (string $raw, LetterStatus $expected): void {

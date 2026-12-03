@@ -36,6 +36,11 @@ PINGEN_ORGANISATION_ID=your-organisation-uuid
 PINGEN_STAGING=false
 PINGEN_SCOPES=
 PINGEN_ADDRESS_POSITION=left
+PINGEN_ADDRESS_PLACEMENT=place
+PINGEN_ADDRESS_QUEUE_CONNECTION=
+PINGEN_ADDRESS_QUEUE=
+PINGEN_ADDRESS_POLL_SECONDS=10
+PINGEN_ADDRESS_TIMEOUT_MINUTES=30
 PINGEN_AUTO_SEND=false
 PINGEN_DELIVERY_PRODUCT=
 PINGEN_PRINT_MODE=
@@ -78,11 +83,10 @@ use GraystackIT\Pingen\PingenService;
 $letter = app(PingenService::class)->send(new LetterDraft(
     contents: $pdfBytes,
     fileName: 'invoice-2026-0042.pdf',
-    metaData: ['invoice_id' => $invoice->id],
 ));
 
 $letter->id;      // the UUID Pingen assigned
-$letter->status;  // LetterStatus::Draft
+$letter->status;  // LetterStatus::Validating — Pingen inspects the file next
 ```
 
 That one call does three HTTP requests: it asks for an upload slot, PUTs the file to the signed URL it gets back, and creates the letter quoting that slot's signature.
@@ -118,6 +122,50 @@ $service->submit($letter->id);                // now it costs money
 ```
 
 Set `PINGEN_AUTO_SEND=true`, or pass `autoSend: true`, to do both in one call. Auto-sending requires `deliveryProduct`, `printMode` and `printSpectrum` — from the draft or the configured defaults — because there is no later call in which to name them.
+
+### Let Pingen put the address on
+
+By default Pingen reads the recipient off the PDF (see [PDF Requirements](#pdf-requirements)). Pass a `Recipient` instead and Pingen prints it onto the letter itself:
+
+```php
+use GraystackIT\Pingen\Data\Recipient;
+use GraystackIT\Pingen\Enums\AddressPlacement;
+
+$service->send(new LetterDraft(
+    contents:  $pdfBytes,
+    fileName:  'invoice-2026-0042.pdf',
+    autoSend:  true,
+    recipient: new Recipient(['Hans Beispiel', 'Musterweg 5', '3011 Bern'], 'CH'),
+    addressPlacement: AddressPlacement::Place,   // or CoverPage; default from PINGEN_ADDRESS_PLACEMENT
+));
+```
+
+Leave the country out of the lines: Pingen appends its name itself. The address may be at most 255 characters, and the country is an ISO 3166-1 alpha-2 code; both are checked before anything is uploaded.
+
+| Placement | What Pingen does | Use when |
+|---|---|---|
+| `Place` (default) | Prints the address into the window of your file. No extra sheet. | Your PDF leaves the address window **empty** |
+| `CoverPage` | Puts a cover page with the address in front of your file. One extra sheet. | The PDF is not yours, or already carries an address |
+
+Pingen accepts the address only after it has inspected the file, so this cannot happen in the create call. `send()` therefore creates the letter as a draft — even with `autoSend: true` — and queues `ApplyLetterAddress`, which:
+
+1. waits while the letter is `validating` / `processing` / `fixing`
+2. sends the address once Pingen has settled on `action_required` (`address_empty`) or `valid`
+3. waits for the second inspection, until the letter's history shows `address_placed` or `cover_page_created` and the letter is `valid`
+4. fires `LetterAddressApplied`, then submits the letter if `autoSend` asked for it (`LetterSubmitted`)
+
+Anything else fires `LetterAddressFailed` with the reason and leaves the letter an unsubmitted draft — nothing is posted to whatever the file says. That covers a file that still fails inspection (a font that is not embedded), a letter in a state that takes no address, `Place` on a file that has an address of its own, and a letter that has not settled by `PINGEN_ADDRESS_TIMEOUT_MINUTES`.
+
+**This needs a running queue worker.** The job looks again every `PINGEN_ADDRESS_POLL_SECONDS`; set `PINGEN_ADDRESS_QUEUE` / `PINGEN_ADDRESS_QUEUE_CONNECTION` to run it somewhere specific. Running it twice is harmless: a repeat finds the fix in the letter's history and neither applies the address again nor announces it twice.
+
+To do the steps yourself instead, the same calls are on the letter service:
+
+```php
+$service->letters()->placeAddress($letterId, $recipient);   // letter must be action_required
+$service->letters()->addCoverPage($letterId, $recipient);   // valid or action_required
+```
+
+Both answer at once and leave the letter on `fixing` while Pingen works.
 
 ### Using dependency injection
 
@@ -158,6 +206,8 @@ $service->letters()->list(limit: 50);         // paginated
 $service->letters()->update($id, [...]);      // edit a draft
 $service->letters()->delete($id);             // delete a draft
 $service->letters()->downloadFile($id);       // the PDF as it will be printed
+$service->letters()->placeAddress($id, $r);   // print an address into the empty window
+$service->letters()->addCoverPage($id, $r);   // put a cover page with an address in front
 $service->events()->list($letterId);          // tracking history
 ```
 
@@ -169,7 +219,7 @@ Pingen inspects the PDF before anything is printed. A file that does not pass th
 
 ### The address goes on the page
 
-Pingen reads the recipient off the PDF through the address window. The package only says **where** that window is (`addressPosition`, `left` or `right`); putting the address there is the caller's job. There is no recipient argument, by design.
+Pingen reads the recipient off the PDF through the address window; the package says **where** that window is (`addressPosition`, `left` or `right`). Either your PDF carries the address there, or you leave the window empty and pass a `Recipient` — see [Let Pingen put the address on](#let-pingen-put-the-address-on).
 
 ### Layout (A4, left address)
 
@@ -249,6 +299,8 @@ The package registers `POST /pingen/webhook` and dispatches a Laravel event per 
 |---|---|
 | `LetterCreated` | A letter was created (fired locally, not by a webhook) |
 | `LetterSubmitted` | A letter went to production |
+| `LetterAddressApplied` | Pingen put the `Recipient` on the letter (fired locally by the job) |
+| `LetterAddressFailed` | It could not; the letter stays a draft (fired locally by the job) |
 | `LetterSent` | Handed to the postal service |
 | `LetterDelivered` | Reported delivered |
 | `LetterCancelled` | Stopped before printing |
@@ -374,11 +426,13 @@ A `path` repository symlinks the package, so edits to it are live in the sandbox
 
 ## A caveat on completeness
 
-Pingen's documentation site renders in the browser and serves no machine-readable spec, so this package's endpoints and field names were reconstructed from the official [PHP SDK](https://github.com/pingencom/pingen2-sdk-php), then checked against a staging account.
+Pingen's documentation page renders in the browser from an OpenAPI document served at `https://api.pingen.com/documentation/swagger-docs`. The endpoints and field names here follow that document and were checked against a staging account.
 
-Confirmed live: the three-call send flow, the price calculator, the letter and event reads, the print options `cheap` / `simplex` / `grayscale`, and the statuses `validating`, `valid` and `action_required`.
+Confirmed live: the three-call send flow, the price calculator, the letter and event reads, the print options `cheap` / `registered` / `simplex` / `grayscale`, the statuses `validating`, `valid`, `action_required`, `fixing` and `submitted`, and the three address endpoints.
 
-Still unconfirmed: the remaining `LetterStatus` cases, the `event_category` names used when registering a webhook, and the rest of the print-option catalogue. That is why unknown statuses degrade to `LetterStatus::Unknown` with the raw string kept beside them, and why the print options are plain strings with an optional allowlist. Please open an issue if you find one that differs.
+The address endpoints (`resolve/place-address`, `resolve/cover-page`, `create-cover-page`) carry request schemas in that document but are not rendered on the documentation page, and which letter status each accepts is not written down anywhere — the rules in this package are what staging answered. The `LetterStatus` cases are the list the specification gives for its statistics endpoint; the `status` attribute itself is typed as a plain string. That is why an unknown status still degrades to `LetterStatus::Unknown` with the raw string kept beside it. Please open an issue if you find one that differs.
+
+`meta_data` is not modelled. Pingen defines it as a fixed recipient/sender structure rather than free storage — anything else is refused with a 400 — and on staging it neither placed an address nor was it returned, so it has no observable effect to offer.
 
 ## License
 

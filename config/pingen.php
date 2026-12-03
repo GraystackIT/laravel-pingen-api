@@ -97,6 +97,7 @@ return [
     */
     'defaults' => [
         'address_position' => env('PINGEN_ADDRESS_POSITION', 'left'),
+        'address_placement' => env('PINGEN_ADDRESS_PLACEMENT', 'place'),
         'auto_send' => (bool) env('PINGEN_AUTO_SEND', false),
         'delivery_product' => env('PINGEN_DELIVERY_PRODUCT'),
         'print_mode' => env('PINGEN_PRINT_MODE'),
@@ -108,6 +109,32 @@ return [
         'delivery_product' => [],
         'print_mode' => [],
         'print_spectrum' => [],
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | Recipient Address Job
+    |--------------------------------------------------------------------------
+    |
+    | A letter sent with a `recipient` gets its address from Pingen rather than
+    | from the file. Pingen accepts it only after inspecting the file, so a
+    | queued job waits for that, applies the address, waits for the second
+    | inspection and submits the letter if `auto_send` asked for it. This needs
+    | a running queue worker.
+    |
+    | `defaults.address_placement` above chooses how: "place" prints the
+    | address into the file's empty window, "cover" adds a cover page.
+    |
+    | - connection / queue: where the job runs; null uses the defaults
+    | - poll_seconds:       how long to wait between two looks at the letter
+    | - timeout_minutes:    when to give up and announce LetterAddressFailed
+    |
+    */
+    'address_job' => [
+        'connection' => env('PINGEN_ADDRESS_QUEUE_CONNECTION'),
+        'queue' => env('PINGEN_ADDRESS_QUEUE'),
+        'poll_seconds' => (int) env('PINGEN_ADDRESS_POLL_SECONDS', 10),
+        'timeout_minutes' => (int) env('PINGEN_ADDRESS_TIMEOUT_MINUTES', 30),
     ],
 
     /*

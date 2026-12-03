@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace GraystackIT\Pingen\Data;
 
+use GraystackIT\Pingen\Enums\AddressPlacement;
 use GraystackIT\Pingen\Exceptions\ConfigurationException;
 use GraystackIT\Pingen\Support\PrintOptions;
 
@@ -19,6 +20,11 @@ use GraystackIT\Pingen\Support\PrintOptions;
  * against the configured allowlist, so a typo in a product name fails before
  * anything is uploaded rather than at the create call with the file already in
  * storage.
+ *
+ * A `recipient` has Pingen put the address on the letter itself, instead of
+ * reading it off the file. That can only happen once Pingen has inspected the
+ * file, so the letter is then always created as a draft, and a queued job
+ * applies the address and submits it afterwards when `autoSend` asked for it.
  */
 final class LetterDraft
 {
@@ -30,8 +36,9 @@ final class LetterDraft
      * @param  string|null  $deliveryProduct  Postal product.
      * @param  string|null  $printMode  Simplex or duplex.
      * @param  string|null  $printSpectrum  Colour or greyscale.
-     * @param  array<string, mixed>|null  $metaData  Arbitrary data stored with the letter.
      * @param  string  $contentType  Media type of the file.
+     * @param  Recipient|null  $recipient  An address for Pingen to put on the letter; null reads it off the file.
+     * @param  AddressPlacement|null  $addressPlacement  How to put it there; null uses the configured default.
      */
     public function __construct(
         public readonly string $contents,
@@ -41,8 +48,9 @@ final class LetterDraft
         public readonly ?string $deliveryProduct = null,
         public readonly ?string $printMode = null,
         public readonly ?string $printSpectrum = null,
-        public readonly ?array $metaData = null,
         public readonly string $contentType = 'application/pdf',
+        public readonly ?Recipient $recipient = null,
+        public readonly ?AddressPlacement $addressPlacement = null,
     ) {}
 
     /**
@@ -50,11 +58,11 @@ final class LetterDraft
      *
      * @param  string  $path  Absolute path to the file.
      * @param  string|null  $fileName  Name to show; defaults to the file's own.
-     * @param  array<string, mixed>|null  $metaData  Arbitrary data stored with the letter.
+     * @param  Recipient|null  $recipient  An address for Pingen to put on the letter; null reads it off the file.
      *
      * @throws ConfigurationException When the file cannot be read.
      */
-    public static function fromPath(string $path, ?string $fileName = null, ?array $metaData = null): self
+    public static function fromPath(string $path, ?string $fileName = null, ?Recipient $recipient = null): self
     {
         $contents = @file_get_contents($path);
 
@@ -65,7 +73,25 @@ final class LetterDraft
         return new self(
             contents: $contents,
             fileName: $fileName ?? basename($path),
-            metaData: $metaData,
+            recipient: $recipient,
+        );
+    }
+
+    /**
+     * How the recipient address is put on the letter, with the configured default applied.
+     *
+     * @throws ConfigurationException When the configured default is not a known placement.
+     */
+    public function placement(): AddressPlacement
+    {
+        if ($this->addressPlacement !== null) {
+            return $this->addressPlacement;
+        }
+
+        $configured = (string) config('pingen.defaults.address_placement', AddressPlacement::Place->value);
+
+        return AddressPlacement::tryFrom($configured) ?? throw new ConfigurationException(
+            "The configured address placement [{$configured}] is not one of: place, cover."
         );
     }
 

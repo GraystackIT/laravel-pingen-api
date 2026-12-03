@@ -8,11 +8,16 @@ use GraystackIT\Pingen\Connectors\PingenConnector;
 use GraystackIT\Pingen\Data\Letter;
 use GraystackIT\Pingen\Data\LetterDraft;
 use GraystackIT\Pingen\Data\LetterPrice;
+use GraystackIT\Pingen\Data\Recipient;
+use GraystackIT\Pingen\Enums\AddressPlacement;
+use GraystackIT\Pingen\Enums\LetterStatus;
 use GraystackIT\Pingen\Events\LetterCreated;
 use GraystackIT\Pingen\Events\LetterSubmitted;
 use GraystackIT\Pingen\Exceptions\ConfigurationException;
 use GraystackIT\Pingen\Exceptions\LetterRejectedException;
 use GraystackIT\Pingen\Exceptions\PingenException;
+use GraystackIT\Pingen\Jobs\ApplyLetterAddress;
+use GraystackIT\Pingen\Requests\Letters\ApplyAddressRequest;
 use GraystackIT\Pingen\Requests\Letters\CalculatePriceRequest;
 use GraystackIT\Pingen\Requests\Letters\CancelLetterRequest;
 use GraystackIT\Pingen\Requests\Letters\CreateLetterRequest;
@@ -65,6 +70,12 @@ class LetterService
     {
         $options = $draft->resolved();
 
+        if ($draft->recipient !== null) {
+            // Checked before the upload, so a bad default fails here and not in
+            // the queued job with the letter already created.
+            $draft->placement();
+        }
+
         $slot = $this->uploads->request();
         $this->uploads->upload($slot, $draft->contents, $draft->contentType);
 
@@ -75,11 +86,10 @@ class LetterService
                 fileUrlSignature: $slot->urlSignature,
                 fileOriginalName: $draft->fileName,
                 addressPosition: $options['address_position'],
-                autoSend: $options['auto_send'],
+                autoSend: $this->createsSubmitted($draft, $options),
                 deliveryProduct: $options['delivery_product'],
                 printMode: $options['print_mode'],
                 printSpectrum: $options['print_spectrum'],
-                metaData: $draft->metaData,
                 idempotencyKey: $idempotencyKey,
             ));
         } catch (RequestException $exception) {
@@ -91,17 +101,7 @@ class LetterService
             throw $this->mapException($exception, rejectable: true);
         }
 
-        $letter = Letter::fromResponse((array) $response->json());
-
-        $this->recorder->record($letter, $this->connector->organisationId());
-
-        LetterCreated::dispatch($letter);
-
-        if ($options['auto_send']) {
-            LetterSubmitted::dispatch($letter);
-        }
-
-        return $letter;
+        return $this->created(Letter::fromResponse((array) $response->json()), $draft, $options);
     }
 
     /**
@@ -117,6 +117,10 @@ class LetterService
     {
         $options = $draft->resolved();
 
+        if ($draft->recipient !== null) {
+            $draft->placement();
+        }
+
         try {
             $response = $this->connector->send(new CreateLetterRequest(
                 organisationId: $this->connector->organisationId(),
@@ -124,21 +128,59 @@ class LetterService
                 fileUrlSignature: $fileUrlSignature,
                 fileOriginalName: $draft->fileName,
                 addressPosition: $options['address_position'],
-                autoSend: $options['auto_send'],
+                autoSend: $this->createsSubmitted($draft, $options),
                 deliveryProduct: $options['delivery_product'],
                 printMode: $options['print_mode'],
                 printSpectrum: $options['print_spectrum'],
-                metaData: $draft->metaData,
             ));
         } catch (RequestException $exception) {
             throw $this->mapException($exception, rejectable: true);
         }
 
-        $letter = Letter::fromResponse((array) $response->json());
+        return $this->created(Letter::fromResponse((array) $response->json()), $draft, $options);
+    }
 
+    /**
+     * Whether the create call itself submits the letter.
+     *
+     * Never when Pingen is to put the address on: the letter must wait for
+     * that, and the queued job submits it afterwards instead.
+     *
+     * @param  LetterDraft  $draft  What is being sent.
+     * @param  array{auto_send: bool}  $options  The resolved options.
+     */
+    private function createsSubmitted(LetterDraft $draft, array $options): bool
+    {
+        return $draft->recipient === null && $options['auto_send'];
+    }
+
+    /**
+     * Record and announce a created letter, and queue its address if it has one.
+     *
+     * @param  Letter  $letter  The letter as the API returned it.
+     * @param  LetterDraft  $draft  What was sent.
+     * @param  array{auto_send: bool, delivery_product: ?string, print_mode: ?string, print_spectrum: ?string}  $options  The resolved options.
+     */
+    private function created(Letter $letter, LetterDraft $draft, array $options): Letter
+    {
         $this->recorder->record($letter, $this->connector->organisationId());
 
         LetterCreated::dispatch($letter);
+
+        if ($draft->recipient !== null) {
+            ApplyLetterAddress::dispatch(
+                organisationId: $this->connector->organisationId(),
+                letterId: $letter->id,
+                recipient: $draft->recipient,
+                placement: $draft->placement(),
+                submit: $options['auto_send'],
+                deliveryProduct: $options['delivery_product'],
+                printMode: $options['print_mode'],
+                printSpectrum: $options['print_spectrum'],
+            );
+        } elseif ($options['auto_send']) {
+            LetterSubmitted::dispatch($letter);
+        }
 
         return $letter;
     }
@@ -230,7 +272,6 @@ class LetterService
      * @param  string|null  $deliveryProduct  Postal product.
      * @param  string|null  $printMode  Simplex or duplex.
      * @param  string|null  $printSpectrum  Colour or greyscale.
-     * @param  array<string, mixed>|null  $metaData  Arbitrary data stored with the letter.
      *
      * @throws ConfigurationException When an option is missing or not allowed.
      * @throws PingenException When the API refuses.
@@ -240,7 +281,6 @@ class LetterService
         ?string $deliveryProduct = null,
         ?string $printMode = null,
         ?string $printSpectrum = null,
-        ?array $metaData = null,
     ): Letter {
         $options = PrintOptions::resolve($deliveryProduct, $printMode, $printSpectrum);
 
@@ -255,7 +295,6 @@ class LetterService
                 deliveryProduct: (string) $options['delivery_product'],
                 printMode: (string) $options['print_mode'],
                 printSpectrum: (string) $options['print_spectrum'],
-                metaData: $metaData,
             ));
         } catch (RequestException $exception) {
             $status = $exception->getResponse()->status();
@@ -290,6 +329,118 @@ class LetterService
         LetterSubmitted::dispatch($letter);
 
         return $letter;
+    }
+
+    /**
+     * Have Pingen put a recipient address on a letter, the way the placement says.
+     *
+     * This only starts the fix: Pingen answers at once, moves the letter to
+     * `fixing` and inspects it again in the background. {@see ApplyLetterAddress}
+     * is what waits for the outcome.
+     *
+     * @param  string  $letterId  UUID of the letter.
+     * @param  Recipient  $recipient  The address to put on it.
+     * @param  AddressPlacement  $placement  Into the file's window, or on a cover page.
+     * @param  Letter|null  $letter  The letter as just read, to save reading it again.
+     *
+     * @throws LetterRejectedException When the letter is not in a state that allows it.
+     * @throws PingenException When the API refuses otherwise.
+     */
+    public function applyAddress(
+        string $letterId,
+        Recipient $recipient,
+        AddressPlacement $placement,
+        ?Letter $letter = null,
+    ): void {
+        match ($placement) {
+            AddressPlacement::Place => $this->placeAddress($letterId, $recipient),
+            AddressPlacement::CoverPage => $this->addCoverPage($letterId, $recipient, $letter),
+        };
+    }
+
+    /**
+     * Have Pingen print a recipient address into the window of the letter's file.
+     *
+     * Pingen allows this only for a letter on `action_required` — in practice
+     * one whose window was empty. A file that carries an address of its own
+     * passes inspection as `valid`, and this is refused; a cover page is the
+     * way to readdress that one.
+     *
+     * @param  string  $letterId  UUID of the letter.
+     * @param  Recipient  $recipient  The address to print.
+     *
+     * @throws LetterRejectedException When the letter is not on action_required.
+     * @throws PingenException When the API refuses otherwise.
+     */
+    public function placeAddress(string $letterId, Recipient $recipient): void
+    {
+        $this->sendAddress($letterId, $recipient, ApplyAddressRequest::PLACE_ADDRESS);
+    }
+
+    /**
+     * Have Pingen put a cover page carrying a recipient address in front of the letter.
+     *
+     * Pingen has one endpoint for a letter that failed inspection and another
+     * for one that passed it; this picks by the letter's current status. The
+     * cover page adds a sheet, and its address is the one the letter goes to.
+     *
+     * @param  string  $letterId  UUID of the letter.
+     * @param  Recipient  $recipient  The address to print.
+     * @param  Letter|null  $letter  The letter as just read; null reads it.
+     *
+     * @throws LetterRejectedException When the letter is neither valid nor on action_required.
+     * @throws PingenException When the API refuses otherwise.
+     */
+    public function addCoverPage(string $letterId, Recipient $recipient, ?Letter $letter = null): void
+    {
+        $letter ??= $this->get($letterId);
+
+        $action = match ($letter->status) {
+            LetterStatus::ActionRequired => ApplyAddressRequest::RESOLVE_COVER_PAGE,
+            LetterStatus::Valid => ApplyAddressRequest::CREATE_COVER_PAGE,
+            default => throw new LetterRejectedException(
+                'Pingen adds a cover page only to a letter that is valid or on action_required; '
+                ."letter {$letterId} is {$letter->rawStatus}.",
+            ),
+        };
+
+        $this->sendAddress($letterId, $recipient, $action);
+    }
+
+    /**
+     * Send one of the address endpoints, explaining the refusal Pingen leaves bare.
+     *
+     * @param  string  $letterId  UUID of the letter.
+     * @param  Recipient  $recipient  The address.
+     * @param  string  $action  The endpoint, one of the {@see ApplyAddressRequest} constants.
+     *
+     * @throws PingenException When the API refuses.
+     */
+    private function sendAddress(string $letterId, Recipient $recipient, string $action): void
+    {
+        try {
+            $this->connector->send(new ApplyAddressRequest(
+                organisationId: $this->connector->organisationId(),
+                letterId: $letterId,
+                recipient: $recipient,
+                action: $action,
+            ));
+        } catch (RequestException $exception) {
+            if ($exception->getResponse()->status() === 409) {
+                // Pingen says only "Invalid letter status", which does not say
+                // which status each endpoint wants.
+                throw new LetterRejectedException(
+                    "Pingen will not apply the address to letter {$letterId} through {$action}: the letter is "
+                    .'not in a state that allows it (409 Invalid letter status). Placing an address needs a '
+                    .'letter on action_required, typically one whose window was empty; a letter whose file '
+                    .'already carries an address is valid and can only be readdressed with a cover page.',
+                    409,
+                    previous: $exception,
+                );
+            }
+
+            throw $this->mapException($exception, rejectable: true);
+        }
     }
 
     /**

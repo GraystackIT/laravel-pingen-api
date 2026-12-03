@@ -55,7 +55,7 @@ function letterResponse(array $attributes = [], string $id = '11111111-2222-4333
             'id' => $id,
             'type' => 'letters',
             'attributes' => array_merge([
-                'status' => 'draft',
+                'status' => 'valid',
                 'file_original_name' => 'invoice.pdf',
                 'file_pages' => 2,
                 'address_position' => 'left',
@@ -70,7 +70,6 @@ function letterResponse(array $attributes = [], string $id = '11111111-2222-4333
                 'fonts' => [],
                 'source' => 'api',
                 'tracking_number' => null,
-                'meta_data' => [],
                 'submitted_at' => null,
                 'created_at' => '2026-11-06T09:00:00+00:00',
                 'updated_at' => '2026-11-06T09:00:00+00:00',
@@ -148,5 +147,52 @@ function webhookPayload(
                 'letter' => ['data' => ['id' => $letterId, 'type' => 'letters']],
             ],
         ],
+    ];
+}
+
+/**
+ * A service whose connectors answer from the given mock.
+ */
+function serviceWithMock(Saloon\Http\Faking\MockClient $mock): GraystackIT\Pingen\PingenService
+{
+    $service = GraystackIT\Pingen\PingenService::fromConfig();
+
+    $service->connector()->withMockClient($mock);
+    $service->uploads();
+    $service->letters();
+
+    // The upload connector is built inside the service, so reach it the same way.
+    (function () use ($mock): void {
+        $property = new \ReflectionProperty($this, 'uploads');
+        /** @var \GraystackIT\Pingen\Services\FileUploadService $uploadService */
+        $uploadService = $property->getValue($this);
+
+        $uploadsProperty = new \ReflectionProperty($uploadService, 'uploads');
+        $uploadsProperty->getValue($uploadService)->withMockClient($mock);
+    })->call($service);
+
+    return $service;
+}
+
+/**
+ * A JSON:API document holding a letter's event history.
+ *
+ * @param  array<int, array{0: string, 1?: array<int, mixed>}>  $events  Code and data per event, oldest first.
+ * @return array<string, mixed>
+ */
+function letterEventsResponse(array $events): array
+{
+    return [
+        'data' => array_map(static fn (array $event, int $index): array => [
+            'id' => 'event-'.$index,
+            'type' => 'letters_events',
+            'attributes' => [
+                'code' => $event[0],
+                'name' => $event[0],
+                'data' => $event[1] ?? [],
+                'emitted_at' => '2026-12-03T09:00:00+00:00',
+                'created_at' => '2026-12-03T09:00:00+00:00',
+            ],
+        ], $events, array_keys($events)),
     ];
 }

@@ -28,7 +28,6 @@ class SendLetterRequest extends Request implements HasBody
      * @param  string  $deliveryProduct  Postal product to send with.
      * @param  string  $printMode  Simplex or duplex.
      * @param  string  $printSpectrum  Colour or greyscale.
-     * @param  array<string, mixed>|null  $metaData  Arbitrary data stored with the letter.
      */
     public function __construct(
         private readonly string $organisationId,
@@ -36,7 +35,6 @@ class SendLetterRequest extends Request implements HasBody
         private readonly string $deliveryProduct,
         private readonly string $printMode,
         private readonly string $printSpectrum,
-        private readonly ?array $metaData = null,
     ) {}
 
     public function resolveEndpoint(): string
@@ -63,7 +61,6 @@ class SendLetterRequest extends Request implements HasBody
             'delivery_product' => $this->deliveryProduct,
             'print_mode' => $this->printMode,
             'print_spectrum' => $this->printSpectrum,
-            'meta_data' => $this->metaData,
         ];
     }
 }

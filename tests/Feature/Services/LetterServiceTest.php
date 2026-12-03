@@ -30,30 +30,6 @@ beforeEach(function (): void {
     ]);
 });
 
-/**
- * A service whose connectors answer from the given mock.
- */
-function serviceWithMock(MockClient $mock): PingenService
-{
-    $service = PingenService::fromConfig();
-
-    $service->connector()->withMockClient($mock);
-    $service->uploads();
-    $service->letters();
-
-    // The upload connector is built inside the service, so reach it the same way.
-    (function () use ($mock): void {
-        $property = new ReflectionProperty($this, 'uploads');
-        /** @var \GraystackIT\Pingen\Services\FileUploadService $uploadService */
-        $uploadService = $property->getValue($this);
-
-        $uploadsProperty = new ReflectionProperty($uploadService, 'uploads');
-        $uploadsProperty->getValue($uploadService)->withMockClient($mock);
-    })->call($service);
-
-    return $service;
-}
-
 it('uploads the file and creates the letter in three calls', function (): void {
     Event::fake([LetterCreated::class, LetterSubmitted::class]);
 
@@ -69,7 +45,7 @@ it('uploads the file and creates the letter in three calls', function (): void {
     ));
 
     expect($letter->id)->toBe('11111111-2222-4333-8444-555555555555')
-        ->and($letter->status)->toBe(LetterStatus::Draft);
+        ->and($letter->status)->toBe(LetterStatus::Valid);
 
     // The create call must quote the signature the slot handed out, otherwise
     // Pingen has no way to tell our file from anything else at that URL.
@@ -300,7 +276,7 @@ it('records the letter when database storage is on', function (): void {
 
     expect($row->letter_id)->toBe('11111111-2222-4333-8444-555555555555')
         ->and($row->organisation_id)->toBe('00000000-0000-4000-8000-000000000001')
-        ->and($row->status)->toBe('draft')
+        ->and($row->status)->toBe('valid')
         ->and($row->file_pages)->toBe(2);
 });
 

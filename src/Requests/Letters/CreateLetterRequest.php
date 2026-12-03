@@ -42,7 +42,6 @@ class CreateLetterRequest extends Request implements HasBody
      * @param  string|null  $deliveryProduct  Postal product; required when auto-sending.
      * @param  string|null  $printMode  Simplex or duplex; required when auto-sending.
      * @param  string|null  $printSpectrum  Colour or greyscale; required when auto-sending.
-     * @param  array<string, mixed>|null  $metaData  Arbitrary data stored with the letter.
      * @param  string|null  $idempotencyKey  Caller's key for this letter; a repeat returns the first letter.
      */
     public function __construct(
@@ -55,7 +54,6 @@ class CreateLetterRequest extends Request implements HasBody
         private readonly ?string $deliveryProduct = null,
         private readonly ?string $printMode = null,
         private readonly ?string $printSpectrum = null,
-        private readonly ?array $metaData = null,
         private readonly ?string $idempotencyKey = null,
     ) {}
 
@@ -93,7 +91,6 @@ class CreateLetterRequest extends Request implements HasBody
             'delivery_product' => $this->deliveryProduct,
             'print_mode' => $this->printMode,
             'print_spectrum' => $this->printSpectrum,
-            'meta_data' => $this->metaData,
         ];
     }
 }

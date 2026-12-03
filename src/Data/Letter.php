@@ -35,7 +35,6 @@ final class Letter
      * @param  array<int, mixed>  $fonts  Fonts found in the file.
      * @param  string|null  $source  How the letter was created.
      * @param  string|null  $trackingNumber  Postal tracking number, when the product has one.
-     * @param  array<string, mixed>  $metaData  Whatever the caller stored with it.
      * @param  CarbonImmutable|null  $submittedAt  When it went to production.
      * @param  CarbonImmutable|null  $createdAt  When the record was created.
      * @param  CarbonImmutable|null  $updatedAt  When it last changed.
@@ -59,7 +58,6 @@ final class Letter
         public readonly array $fonts = [],
         public readonly ?string $source = null,
         public readonly ?string $trackingNumber = null,
-        public readonly array $metaData = [],
         public readonly ?CarbonImmutable $submittedAt = null,
         public readonly ?CarbonImmutable $createdAt = null,
         public readonly ?CarbonImmutable $updatedAt = null,
@@ -109,7 +107,6 @@ final class Letter
             fonts: is_array($attributes['fonts'] ?? null) ? $attributes['fonts'] : [],
             source: self::stringOrNull($attributes['source'] ?? null),
             trackingNumber: self::stringOrNull($attributes['tracking_number'] ?? null),
-            metaData: is_array($attributes['meta_data'] ?? null) ? $attributes['meta_data'] : [],
             submittedAt: self::dateOrNull($attributes['submitted_at'] ?? null),
             createdAt: self::dateOrNull($attributes['created_at'] ?? null),
             updatedAt: self::dateOrNull($attributes['updated_at'] ?? null),

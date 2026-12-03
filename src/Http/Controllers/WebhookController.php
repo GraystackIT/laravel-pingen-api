@@ -140,8 +140,8 @@ class WebhookController extends Controller
         match ($status) {
             'sent' => LetterSent::dispatch($letterId, $status, $payload),
             'delivered' => LetterDelivered::dispatch($letterId, $status, $payload),
-            'cancelled', 'canceled' => LetterCancelled::dispatch($letterId, $status, $payload),
-            'failed', 'invalid' => LetterFailed::dispatch($letterId, $status, $payload),
+            'cancelled', 'canceled', 'cancelled_expired' => LetterCancelled::dispatch($letterId, $status, $payload),
+            'failed', 'invalid', 'rejected', 'unprintable' => LetterFailed::dispatch($letterId, $status, $payload),
             'undeliverable', 'returned' => LetterUndeliverable::dispatch($letterId, $status, $payload),
             default => LetterStatusChanged::dispatch($letterId, $status, $payload),
         };
