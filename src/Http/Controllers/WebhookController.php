@@ -60,7 +60,7 @@ class WebhookController extends Controller
 
         $eventId = (string) ($data['id'] ?? '');
         $letterId = $this->letterId($data);
-        $status = (string) ($attributes['status'] ?? $attributes['code'] ?? '');
+        $status = (string) ($attributes['status'] ?? $attributes['code'] ?? $this->includedLetterStatus($payload, $letterId) ?? '');
         $category = $this->stringOrNull($attributes['event_category'] ?? $data['type'] ?? null);
 
         if (! $this->claim($eventId, $letterId, $category, $payload)) {
@@ -160,9 +160,41 @@ class WebhookController extends Controller
             return $relationship;
         }
 
+        // What Pingen actually sends: the letter as the delivery's `deliverable`.
+        $deliverable = $data['relationships']['deliverable']['data'] ?? null;
+
+        if (is_array($deliverable) && ($deliverable['type'] ?? 'letters') === 'letters'
+            && is_string($deliverable['id'] ?? null) && $deliverable['id'] !== '') {
+            return $deliverable['id'];
+        }
+
         $attribute = $data['attributes']['letter_id'] ?? null;
 
         return is_string($attribute) && $attribute !== '' ? $attribute : null;
+    }
+
+    /**
+     * The letter's status as Pingen includes the letter beside the delivery.
+     *
+     * A real delivery carries no status of its own: its `data` names the letter and the event,
+     * and the letter itself, with its current status, comes along under `included`.
+     *
+     * @param  array<string, mixed>  $payload  The whole delivery.
+     * @param  string|null  $letterId  UUID of the letter it concerns.
+     */
+    private function includedLetterStatus(array $payload, ?string $letterId): ?string
+    {
+        if ($letterId === null || ! is_array($payload['included'] ?? null)) {
+            return null;
+        }
+
+        foreach ($payload['included'] as $resource) {
+            if (is_array($resource) && ($resource['type'] ?? null) === 'letters' && ($resource['id'] ?? null) === $letterId) {
+                return $this->stringOrNull($resource['attributes']['status'] ?? null);
+            }
+        }
+
+        return null;
     }
 
     /**

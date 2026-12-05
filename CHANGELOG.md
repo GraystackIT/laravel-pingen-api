@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-05
+
+### Fixed
+- Webhooks reach the right letter again. Pingen sends the letter as the event's
+  `relationships.letter` or `relationships.deliverable` and its status inside the `included`
+  letter, not on the event itself; the controller read neither, so every letter event was
+  dispatched without a letter id and status changes such as "sent" were never recorded.
+
 ## [0.2.0] - 2026-12-03
 
 ### Added

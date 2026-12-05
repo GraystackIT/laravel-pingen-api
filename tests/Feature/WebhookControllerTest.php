@@ -168,3 +168,34 @@ it('says so in the log when a delivery names no status to act on', function (): 
     Event::assertNotDispatched(LetterStatusChanged::class);
     Log::shouldHaveReceived('notice')->once();
 });
+
+it('reads the letter and its status the way Pingen actually sends them', function (): void {
+    Event::fake([LetterSent::class]);
+
+    // A real delivery: the letter is the `deliverable`, and its status comes along under
+    // `included` rather than in the delivery's own attributes.
+    postWebhook([
+        'data' => [
+            'type' => 'webhook_sent',
+            'id' => 'event-real',
+            'attributes' => ['url' => 'https://example.test/pingen/webhook', 'created_at' => '2026-12-05T11:38:20+0100'],
+            'relationships' => [
+                'organisation' => ['data' => ['type' => 'organisations', 'id' => 'org-1']],
+                'deliverable' => ['data' => ['type' => 'letters', 'id' => 'letter-real']],
+                'event' => ['data' => ['type' => 'deliverables_events', 'id' => 'ev-1']],
+            ],
+        ],
+        'included' => [
+            ['type' => 'organisations', 'id' => 'org-1', 'attributes' => ['status' => 'active']],
+            ['type' => 'letters', 'id' => 'letter-real', 'attributes' => ['status' => 'sent']],
+            ['type' => 'deliverables_events', 'id' => 'ev-1', 'attributes' => ['code' => 'sent']],
+        ],
+    ])->assertOk();
+
+    Event::assertDispatched(
+        LetterSent::class,
+        fn (LetterSent $event): bool => $event->letterId === 'letter-real'
+    );
+
+    expect(PingenWebhookEvent::query()->where('event_id', 'event-real')->value('letter_id'))->toBe('letter-real');
+});
